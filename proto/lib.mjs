@@ -224,19 +224,25 @@ export function fitToPlan(stops, planDep, planArr) {
 // Trains stopping at station `from` and later at `to` (names as in stops.json), sorted by departure.
 // With a plan for ymd: only trains running that day, times stretched to the plan. Without one (past,
 // or beyond the ~1 month the API publishes): every known train, confirmed = false.
+// Coupled sets (중련) run as one train under several numbers (45 + 9045, 633 + 9633 + 9693): same stops
+// and the same plan that day. They are listed once, all numbers in `nos`. Without a plan nothing is
+// merged: trains sharing a time slot on different days (e.g. 7 and 141) would look the same.
 // shortcut: ymd is the train's start date; a night train that left its origin the day before is missed.
 export function findTrains(stops, plan, from, to, ymd) {
   const day = plan[ymd];
   const rows = day ? day.map(p => [p[0], p]) : Object.keys(stops).map(no => [no, null]);
   const out = [];
-  for (const [no, p] of rows) {
+  for (const [no, p] of rows.sort((a, b) => a[0] - b[0])) { // lowest number represents a coupled train
     let st = stops[no]?.stops;
     if (!st) continue;
     const i = st.findIndex(s => s[1] === from), j = st.findIndex(s => s[1] === to);
     if (i < 0 || j <= i) continue;
+    const route = st.map(s => s[0]).join();
+    const twin = p && out.find(t => t.route === route && t.plan[5] === p[5] && t.plan[6] === p[6]);
+    if (twin) { twin.nos.push(no); continue; }
     const fitted = !!p && p[2] === st[0][1] && p[4] === st.at(-1)[1];
     if (fitted) st = fitToPlan(st, p[5], p[6]);
-    out.push({ no, stops: st.slice(i, j + 1), dep: st[i][3], arr: st[j][2], confirmed: !!p, fitted });
+    out.push({ no, nos: [no], stops: st.slice(i, j + 1), dep: st[i][3], arr: st[j][2], confirmed: !!p, fitted, route, plan: p });
   }
   return out.sort((a, b) => a.dep - b.dep);
 }

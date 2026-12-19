@@ -88,6 +88,13 @@ assert.deepEqual(findTrains(tStops, tPlan, 'B', 'C', '20270101').map(t => [t.dep
 assert.deepEqual(findTrains(tStops, tPlan, 'C', 'A', '20270101'), [], 'train not running that day');
 assert.deepEqual(findTrains(tStops, tPlan, 'C', 'A', '20270301').map(t => [t.no, t.confirmed]), [['00002', false]], 'no plan: unconfirmed');
 assert.deepEqual(findTrains(tStops, tPlan, 'C', 'B', '20270101'), [], 'wrong direction');
+// Coupled sets: same stops and plan under two numbers -> one entry carrying both numbers
+const cStops = { ...tStops, '09001': { stops: [['1', 'A', null, 101], ['2', 'B', 151, 153], ['3', 'C', 212, null]] } };
+const cPlan = { 20270101: [['09001', '1', 'A', '3', 'C', 100, 200], ['00001', '1', 'A', '3', 'C', 100, 200]] };
+assert.deepEqual(findTrains(cStops, cPlan, 'A', 'C', '20270101').map(t => [t.no, t.nos, t.dep]), [['00001', ['00001', '09001'], 100]]);
+assert.equal(findTrains(cStops, cPlan, 'A', 'C', '20270302').length, 2, 'no plan: not merged (could run on different days)');
+const skip = { ...tStops, '09001': { stops: [['1', 'A', null, 100], ['3', 'C', 200, null]] } }; // same plan, skips B
+assert.equal(findTrains(skip, cPlan, 'A', 'C', '20270101').length, 2, 'different stops: two trains');
 
 // recommend: by intensity share; little sun -> null; near-even -> close
 let rec = recommend({ Lint: 4, Rint: 61 });

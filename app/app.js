@@ -7,6 +7,7 @@ const hhmm = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}${m >= 1440 ? '
 const dur = m => (m >= 60 ? `${Math.floor(m / 60)}시간 ` : '') + `${m % 60}분`;
 const min = x => `${Math.round(x)}분`;
 const SIDE = { L: '왼쪽', R: '오른쪽' };
+const nums = t => t.nos.map(n => +n).join('·'); // coupled sets show every number: 45·9045
 const kstNow = () => new Date(Date.now() + 9 * 3600e3); // read with getUTC* = Korean wall clock
 const today = () => kstNow().toISOString().slice(0, 10);
 const nowHHMM = () => `${pad(kstNow().getUTCHours())}:${pad(kstNow().getUTCMinutes())}`;
@@ -39,11 +40,11 @@ function showTrains() {
   if (unknown.length) { el.status.textContent = `역 이름을 목록에서 골라 주세요: ${unknown.join(', ')}`; return; }
   const [h, m] = (el.time.value || '00:00').split(':').map(Number), num = el.num.value.trim();
   shown = findTrains(data.stops, data.plan, from, to, ymd)
-    .filter(t => t.dep >= h * 60 + m && (!num || String(+t.no).includes(num)));
+    .filter(t => t.dep >= h * 60 + m && (!num || t.nos.some(n => String(+n).includes(num))));
   el.status.textContent = shown.length ? `열차 ${shown.length}편 — 골라 주세요`
     : `조건에 맞는 열차가 없어요${el.time.value || num ? ' (출발 시각·열차번호를 지우면 전체가 보여요)' : ''}`;
   el.trains.innerHTML = shown.map((t, i) => `<li><button type="button" data-i="${i}" aria-pressed="false">` +
-    `<b>${+t.no}</b> ${hhmm(t.dep)} → ${hhmm(t.arr)} <span class="muted">${dur(t.arr - t.dep)}` +
+    `<b>${nums(t)}</b> ${hhmm(t.dep)} → ${hhmm(t.arr)} <span class="muted">${dur(t.arr - t.dep)}` +
     `${t.confirmed ? '' : ' · 운행 미확인'}</span></button></li>`).join('');
 }
 
@@ -71,7 +72,8 @@ function showResult(t) {
     legs.some(l => l.poly.approx) && '일부 구간은 선로 정보가 없어 역 사이를 직선으로 계산했어요.',
   ].filter(Boolean);
   el.result.innerHTML = `<div class="card">
-    <h2>${+t.no}호 ${esc(first[1])} ${hhmm(first[3])} → ${esc(last[1])} ${hhmm(last[2])}</h2>
+    <h2>${nums(t)}호 ${esc(first[1])} ${hhmm(first[3])} → ${esc(last[1])} ${hhmm(last[2])}</h2>
+    ${t.nos.length > 1 ? `<p class="muted">${nums(t)}호는 한 열차로 연결해 함께 달려요. 어느 번호든 결과는 같아요.</p>` : ''}
     <div class="rec">${advice}</div>
     ${rec.sunny ? `<div class="bar" role="img" aria-label="햇빛 양 왼쪽 ${pct('L')}%, 오른쪽 ${pct('R')}%">
       <span style="width:${pct('L')}%"></span><span style="width:${pct('R')}%"></span></div>
