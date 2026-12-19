@@ -1,0 +1,108 @@
+import { legPoly, simulate, findTrains, recommend } from '../proto/lib.mjs';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const pad = n => String(n).padStart(2, '0');
+const hhmm = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}${m >= 1440 ? '(+1)' : ''}`;
+const dur = m => (m >= 60 ? `${Math.floor(m / 60)}시간 ` : '') + `${m % 60}분`;
+const min = x => `${Math.round(x)}분`;
+const SIDE = { L: '왼쪽', R: '오른쪽' };
+const kstNow = () => new Date(Date.now() + 9 * 3600e3); // read with getUTC* = Korean wall clock
+const today = () => kstNow().toISOString().slice(0, 10);
+const nowHHMM = () => `${pad(kstNow().getUTCHours())}:${pad(kstNow().getUTCMinutes())}`;
+
+const el = { from: $('#from'), to: $('#to'), date: $('#date'), time: $('#time'), num: $('#num'),
+  trains: $('#trains'), result: $('#result'), status: $('#status') };
+let data, names, shown = [];
+
+async function load() {
+  const get = f => fetch(`../data/${f}`).then(r => { if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.json(); });
+  const [meta, plan, stops, routes] = await Promise.all(['meta.json', 'plan.json', 'stops.json', 'routes.json'].map(get));
+  data = { plan, stops, routes };
+  names = new Set(Object.values(stops).flatMap(t => t.stops.map(s => s[1])));
+  $('#stations').innerHTML = [...names].sort((a, b) => a.localeCompare(b, 'ko')).map(n => `<option value="${esc(n)}">`).join('');
+  $('#updated').textContent = `시간표 업데이트: ${new Date(Date.parse(meta.updated) + 9 * 3600e3).toISOString().slice(0, 10)}`;
+  el.status.textContent = '';
+  showTrains();
+}
+
+function showTrains() {
+  el.result.innerHTML = '';
+  const known = n => names?.has(n) || !names?.has(n.replace(/역$/, '')) ? n : n.replace(/역$/, ''); // "서울역" -> "서울"
+  const from = known(el.from.value.trim()), to = known(el.to.value.trim()), ymd = el.date.value.replaceAll('-', '');
+  shown = [];
+  el.trains.innerHTML = '';
+  if (!data) return;
+  el.status.textContent = '';
+  if (!from || !to || !ymd) return;
+  const unknown = [from, to].filter(n => !names.has(n));
+  if (unknown.length) { el.status.textContent = `역 이름을 목록에서 골라 주세요: ${unknown.join(', ')}`; return; }
+  const [h, m] = (el.time.value || '00:00').split(':').map(Number), num = el.num.value.trim();
+  shown = findTrains(data.stops, data.plan, from, to, ymd)
+    .filter(t => t.dep >= h * 60 + m && (!num || String(+t.no).includes(num)));
+  el.status.textContent = shown.length ? `열차 ${shown.length}편 — 골라 주세요`
+    : `조건에 맞는 열차가 없어요${el.time.value || num ? ' (출발 시각·열차번호를 지우면 전체가 보여요)' : ''}`;
+  el.trains.innerHTML = shown.map((t, i) => `<li><button type="button" data-i="${i}" aria-pressed="false">` +
+    `<b>${+t.no}</b> ${hhmm(t.dep)} → ${hhmm(t.arr)} <span class="muted">${dur(t.arr - t.dep)}` +
+    `${t.confirmed ? '' : ' · 운행 미확인'}</span></button></li>`).join('');
+}
+
+function showResult(t) {
+  const legs = [];
+  for (let i = 1; i < t.stops.length; i++) {
+    const a = t.stops[i - 1], b = t.stops[i], poly = legPoly(data.routes, a[0], b[0]);
+    if (!poly || a[3] == null || b[2] == null) {
+      el.result.innerHTML = `<p class="warn">${esc(a[1])}–${esc(b[1])} 구간 정보가 없어 계산할 수 없어요.</p>`;
+      return;
+    }
+    legs.push({ poly, depMin: a[3], arrMin: b[2] });
+  }
+  const r = simulate(legs, el.date.value.replaceAll('-', '')), rec = recommend(r);
+  const pct = s => Math.round(rec.share[s] * 100);
+  const first = t.stops[0], last = t.stops.at(-1);
+  let advice;
+  if (!rec.sunny) advice = '<p>이 구간은 해가 거의 들지 않아요 (밤이거나 대부분 터널).</p>';
+  else if (rec.close) advice = `<p>양쪽 차이가 크지 않아요. ${SIDE[rec.sunny]}이 조금 더 밝아요.</p>`;
+  else advice = `<p><span class="tag shade">햇빛 피하기</span> <b>${SIDE[rec.shady]}</b> 창가</p>` +
+    `<p><span class="tag sun">햇빛 쬐기</span> <b>${SIDE[rec.sunny]}</b> 창가</p>`;
+  const warns = [
+    !t.confirmed && '이 날짜는 운행계획이 아직 없어 최근 운행 기록으로 계산했어요. 실제 운행 여부를 확인하세요.',
+    t.confirmed && !t.fitted && '운행계획과 기록의 구간이 달라 최근 운행 기록의 시각으로 계산했어요.',
+    legs.some(l => l.poly.approx) && '일부 구간은 선로 정보가 없어 역 사이를 직선으로 계산했어요.',
+  ].filter(Boolean);
+  el.result.innerHTML = `<div class="card">
+    <h2>${+t.no}호 ${esc(first[1])} ${hhmm(first[3])} → ${esc(last[1])} ${hhmm(last[2])}</h2>
+    <div class="rec">${advice}</div>
+    ${rec.sunny ? `<div class="bar" role="img" aria-label="햇빛 양 왼쪽 ${pct('L')}%, 오른쪽 ${pct('R')}%">
+      <span style="width:${pct('L')}%"></span><span style="width:${pct('R')}%"></span></div>
+      <p class="muted">햇빛 양 왼쪽 ${pct('L')}% · 오른쪽 ${pct('R')}%</p>` : ''}
+    <p>직사광선 시간: 왼쪽 ${min(r.L)} · 오른쪽 ${min(r.R)}<br>
+      <span class="muted">터널 ${min(r.tunnel)} · 해 없음 ${min(r.dark)} · 전체 ${min(r.total)}</span></p>
+    ${warns.map(w => `<p class="warn">${esc(w)}</p>`).join('')}
+    <details><summary>구간별 보기</summary><ul>${r.timeline.map((s, i) =>
+      `<li>${esc(t.stops[i][1])} → ${esc(t.stops[i + 1][1])}: 왼쪽 ${min(s.L)} · 오른쪽 ${min(s.R)} · 터널 ${min(s.tunnel)}</li>`).join('')}</ul></details>
+  </div>
+  <ul class="notes">
+    <li>왼쪽·오른쪽은 열차 진행 방향을 바라볼 때 기준이에요. 역방향 좌석이면 내 몸 기준으로는 반대예요.</li>
+    <li>맑은 날 기준이에요. 구름, 산, 건물 그림자는 반영하지 않았어요.</li>
+    <li>시각은 운행계획 기준이며 지연은 반영하지 않았어요.</li>
+  </ul>`;
+  el.result.scrollIntoView({ behavior: 'smooth', block: 'start' }); // on a phone it starts below the list
+}
+
+el.trains.addEventListener('click', e => {
+  const b = e.target.closest('button[data-i]');
+  if (!b) return;
+  el.trains.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  showResult(shown[+b.dataset.i]);
+});
+$('#swap').addEventListener('click', () => { [el.from.value, el.to.value] = [el.to.value, el.from.value]; showTrains(); });
+el.date.addEventListener('change', () => { el.time.value = el.date.value === today() ? nowHHMM() : ''; showTrains(); });
+for (const x of [el.from, el.to, el.time, el.num]) x.addEventListener('input', showTrains);
+const online = () => { if (!navigator.onLine) el.status.textContent = '오프라인: 저장된 시간표로 계산해요'; };
+addEventListener('offline', online);
+
+el.date.value = today();
+el.time.value = nowHHMM();
+load().then(online).catch(e => { el.status.textContent = `시간표를 불러오지 못했어요. 인터넷에 연결한 뒤 다시 열어 주세요. (${e.message})`; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

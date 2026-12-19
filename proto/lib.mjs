@@ -221,6 +221,35 @@ export function fitToPlan(stops, planDep, planArr) {
   return stops.map(s => { const c = s.slice(); c[2] = f(s[2]); c[3] = f(s[3]); return c; });
 }
 
+// Trains stopping at station `from` and later at `to` (names as in stops.json), sorted by departure.
+// With a plan for ymd: only trains running that day, times stretched to the plan. Without one (past,
+// or beyond the ~1 month the API publishes): every known train, confirmed = false.
+// shortcut: ymd is the train's start date; a night train that left its origin the day before is missed.
+export function findTrains(stops, plan, from, to, ymd) {
+  const day = plan[ymd];
+  const rows = day ? day.map(p => [p[0], p]) : Object.keys(stops).map(no => [no, null]);
+  const out = [];
+  for (const [no, p] of rows) {
+    let st = stops[no]?.stops;
+    if (!st) continue;
+    const i = st.findIndex(s => s[1] === from), j = st.findIndex(s => s[1] === to);
+    if (i < 0 || j <= i) continue;
+    const fitted = !!p && p[2] === st[0][1] && p[4] === st.at(-1)[1];
+    if (fitted) st = fitToPlan(st, p[5], p[6]);
+    out.push({ no, stops: st.slice(i, j + 1), dep: st[i][3], arr: st[j][2], confirmed: !!p, fitted });
+  }
+  return out.sort((a, b) => a.dep - b.dep);
+}
+
+// Which window to pick, by sunlight intensity rather than minutes: near the track axis the sun grazes
+// both windows and a few degrees of heading flip which side a minute is counted on.
+export function recommend(r) {
+  const total = r.Lint + r.Rint;
+  if (total < 1) return { sunny: null, shady: null, share: { L: 0, R: 0 }, close: false }; // ~no direct sun
+  const share = { L: r.Lint / total, R: r.Rint / total }, sunny = share.L > share.R ? 'L' : 'R';
+  return { sunny, shady: sunny === 'L' ? 'R' : 'L', share, close: Math.abs(share.L - share.R) < 0.2 };
+}
+
 // ---------- Trip simulation ----------
 // legs: [{ poly, depMin, arrMin }] in order; minutes are KST minutes from 00:00 of runYmd.
 // Integrates segment by segment at constant speed within a leg, in pieces of at most 1 minute:

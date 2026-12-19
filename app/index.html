@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>햇빛 창가</title>
+<meta name="description" content="기차 왼쪽·오른쪽 창가 중 어디에 해가 드는지 비교합니다">
+<meta name="theme-color" content="#1d3557">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { color-scheme: light dark; --accent: #f5a524; --shade: #457b9d; --muted: #5f6670; --card: #f2f4f7; --line: #cfd4db; }
+  @media (prefers-color-scheme: dark) { :root { --card: #1e2228; --line: #3b414a; --muted: #a3aab4; } }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 560px; padding: 16px; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  .sub, .muted, footer { color: var(--muted); }
+  .sub { margin: 4px 0 8px; }
+  label { display: block; font-size: .9rem; color: var(--muted); margin-top: 10px; }
+  input, button { font: inherit; color: inherit; }
+  input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  .row > div { flex: 1; min-width: 0; }
+  #swap { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #trains { list-style: none; padding: 0; margin: 12px 0; max-height: 45vh; overflow-y: auto; }
+  #trains button { width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #trains button[aria-pressed="true"] { border-color: var(--accent); outline: 2px solid var(--accent); }
+  #trains b { display: inline-block; min-width: 3.2em; }
+  .card { background: var(--card); border-radius: 12px; padding: 14px; margin: 12px 0; }
+  .rec p { margin: 4px 0; font-size: 1.05rem; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .85rem; color: #111; }
+  .sun { background: var(--accent); } .shade { background: #a8dadc; }
+  .bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin: 10px 0 4px; background: var(--line); }
+  .bar span:first-child { background: var(--shade); } .bar span:last-child { background: var(--accent); }
+  .warn { color: #b45309; }
+  @media (prefers-color-scheme: dark) { .warn { color: #f5b041; } }
+  ul.notes { padding-left: 18px; font-size: .9rem; color: var(--muted); }
+  details li { font-size: .9rem; }
+  footer { font-size: .8rem; margin-top: 24px; }
+</style>
+</head>
+<body>
+<h1>햇빛 창가</h1>
+<p class="sub">기차에서 왼쪽·오른쪽 창가 중 어디에 해가 드는지 알려드려요.</p>
+<div class="row">
+  <div><label for="from">출발역</label><input id="from" list="stations" autocomplete="off" placeholder="예: 서울"></div>
+  <button type="button" id="swap" aria-label="출발역과 도착역 바꾸기">⇄</button>
+  <div><label for="to">도착역</label><input id="to" list="stations" autocomplete="off" placeholder="예: 부산"></div>
+</div>
+<label for="date">날짜</label><input id="date" type="date">
+<div class="row">
+  <div><label for="time">출발 시각 이후</label><input id="time" type="time"></div>
+  <div><label for="num">열차번호 (선택)</label><input id="num" inputmode="numeric" autocomplete="off" placeholder="예: 37"></div>
+</div>
+<datalist id="stations"></datalist>
+<p id="status" role="status" class="muted">시간표를 불러오는 중…</p>
+<ul id="trains"></ul>
+<section id="result" aria-live="polite"></section>
+<footer>
+  <p id="updated"></p>
+  <p>선로: © OpenStreetMap contributors (ODbL) · 시간표: 한국철도공사 공공데이터</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

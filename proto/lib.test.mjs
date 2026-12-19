@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm } from './lib.mjs';
+import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend } from './lib.mjs';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 const kst = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 9, mi);
@@ -77,4 +77,21 @@ assert.deepEqual(routes.legs['100-200'].p[0], [36, 127], 'stored leg not mutated
 lp = legPoly(routes, '200', '300');
 assert.deepEqual([lp.pts, lp.approx], [[[36, 128], [37, 128]], true]);
 assert.equal(legPoly(routes, '100', '999'), null);
+// findTrains: plan day -> only running trains, fitted to plan; no plan -> all known, unconfirmed
+const tStops = {
+  '00001': { stops: [['1', 'A', null, 100], ['2', 'B', 150, 152], ['3', 'C', 210, null]] },
+  '00002': { stops: [['3', 'C', null, 300], ['1', 'A', 400, null]] } };
+const tPlan = { 20270101: [['00001', '1', 'A', '3', 'C', 100, 200]] };
+let ft = findTrains(tStops, tPlan, 'A', 'C', '20270101');
+assert.deepEqual(ft.map(t => [t.no, t.dep, t.arr, t.confirmed, t.fitted, t.stops.length]), [['00001', 100, 200, true, true, 3]]);
+assert.deepEqual(findTrains(tStops, tPlan, 'B', 'C', '20270101').map(t => [t.dep, t.arr]), [[147, 200]], 'mid-route boarding, fitted');
+assert.deepEqual(findTrains(tStops, tPlan, 'C', 'A', '20270101'), [], 'train not running that day');
+assert.deepEqual(findTrains(tStops, tPlan, 'C', 'A', '20270301').map(t => [t.no, t.confirmed]), [['00002', false]], 'no plan: unconfirmed');
+assert.deepEqual(findTrains(tStops, tPlan, 'C', 'B', '20270101'), [], 'wrong direction');
+
+// recommend: by intensity share; little sun -> null; near-even -> close
+let rec = recommend({ Lint: 4, Rint: 61 });
+assert.deepEqual([rec.sunny, rec.shady, rec.close], ['R', 'L', false]);
+assert.equal(recommend({ Lint: 0.2, Rint: 0.3 }).sunny, null);
+assert.equal(recommend({ Lint: 10, Rint: 12 }).close, true);
 console.log('lib tests passed');
