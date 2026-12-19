@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops } from './lib.mjs';
+import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm } from './lib.mjs';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 const kst = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 9, mi);
@@ -39,14 +39,42 @@ assert.deepEqual(resolveStops(S, ['서울', '판교(경기)', '진부', '양평'
 
 // Simulation: northbound 60 min at noon in winter -> sun in the south = behind; eastbound -> sun on the right
 const poly = (pts) => ({ pts, cum: [0, 100], tunnel: [false], km: 100 });
-let r = simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 720, arrMin: 780 }], '20261221', 1);
-assert.equal(r.R, 60); assert.equal(r.L, 0);
-r = simulate([{ poly: poly([[36, 128], [36, 127]]), depMin: 720, arrMin: 780 }], '20261221', 1);
-assert.equal(r.L, 60);
-r = simulate([{ poly: { ...poly([[36, 127], [36, 128]]), tunnel: [true] }, depMin: 720, arrMin: 780 }], '20261221', 1);
-assert.equal(r.tunnel, 60);
+let r = simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 720, arrMin: 780 }], '20261221');
+near(r.R, 60, 1e-9, 'eastbound R'); assert.equal(r.L, 0);
+r = simulate([{ poly: poly([[36, 128], [36, 127]]), depMin: 720, arrMin: 780 }], '20261221');
+near(r.L, 60, 1e-9, 'westbound L');
+r = simulate([{ poly: { ...poly([[36, 127], [36, 128]]), tunnel: [true] }, depMin: 720, arrMin: 780 }], '20261221');
+near(r.tunnel, 60, 1e-9, 'all tunnel');
+// A 1 km tunnel on a 100 km / 30 min leg is 0.3 min (fixed 30 s sampling gave 0 or 0.5)
+const tp = [[36, 127], [36, 127.5], [36, 127.5111], [36, 128.1111]], cum = [0];
+for (let i = 1; i < tp.length; i++) cum.push(cum[i - 1] + distKm(tp[i - 1], tp[i]));
+r = simulate([{ poly: { pts: tp, cum, tunnel: [false, true, false], km: cum[3] }, depMin: 720, arrMin: 750 }], '20261221');
+near(r.tunnel, 30 * (cum[2] - cum[1]) / cum[3], 1e-9, 'short tunnel exact'); near(r.total, 30, 1e-9, 'total');
+// Dwell between legs counts at the next leg's start
+r = simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 720, arrMin: 780 }, { poly: poly([[36, 128], [36, 129]]), depMin: 785, arrMin: 800 }], '20261221');
+near(r.total, 80, 1e-9, 'run + dwell + run');
 near(at(poly([[36, 127], [36, 128]]), 50).pos[1], 127.5, 1e-9, 'interpolation');
 // Template ran 10 min late at the end; plan says 100..200 -> stretched back
 const fit = fitToPlan([['a', 'A', null, 100], ['b', 'B', 150, 152], ['c', 'C', 210, null]], 100, 200);
 assert.deepEqual(fit.map(s => [s[2], s[3]]), [[null, 100], [145, 147], [200, null]]);
+// simplify: collinear points go, bumps over 10 m stay, tunnel boundaries always stay
+const line = n => Array.from({ length: n }, (_, i) => [36, 127 + i * 0.001]);
+assert.deepEqual(simplify(line(4), [false, false, false]), { p: [[36, 127], [36, 127.003]], t: [] });
+assert.equal(simplify([[36, 127], [36.001, 127.0005], [36, 127.001]], [false, false]).p.length, 3, '111 m bump kept');
+assert.equal(simplify([[36, 127], [36.00005, 127.0005], [36, 127.001]], [false, false]).p.length, 2, '5 m bump dropped');
+assert.deepEqual(simplify(line(4), [false, true, false]).t, [[1, 1]], 'tunnel in the middle');
+assert.deepEqual(simplify(line(5), [true, true, false, false]), { p: [[36, 127], [36, 127.002], [36, 127.004]], t: [[0, 0]] });
+
+// legPoly: stored low->high, reversed for high->low, straight line when the pair is missing
+const routes = { stations: { 100: ['A', 36, 127], 200: ['B', 36, 128], 300: ['C', 37, 128] },
+  legs: { '100-200': { p: [[36, 127], [36, 127.5], [36, 128]], t: [[1, 1]] } } };
+let lp = legPoly(routes, '100', '200');
+assert.deepEqual([lp.pts[0], lp.tunnel, lp.approx], [[36, 127], [false, true], false]);
+near(lp.km, distKm([36, 127], [36, 128]), 0.001, 'leg length'); // two chords vs one great circle differ by ~0.3 m
+lp = legPoly(routes, '200', '100');
+assert.deepEqual([lp.pts, lp.tunnel], [[[36, 128], [36, 127.5], [36, 127]], [true, false]]);
+assert.deepEqual(routes.legs['100-200'].p[0], [36, 127], 'stored leg not mutated');
+lp = legPoly(routes, '200', '300');
+assert.deepEqual([lp.pts, lp.approx], [[[36, 128], [37, 128]], true]);
+assert.equal(legPoly(routes, '100', '999'), null);
 console.log('lib tests passed');

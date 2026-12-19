@@ -1,6 +1,6 @@
 // node proto/run.mjs <trn_no> <YYYYMMDD> [from] [to]
 import { readFileSync } from 'node:fs';
-import { buildGraph, resolveStops, nodesNear, shortestPath, toPolyline, simulate, fitToPlan } from './lib.mjs';
+import { legPoly, simulate, fitToPlan } from './lib.mjs';
 
 const [no, ymd, from, to] = process.argv.slice(2);
 const read = f => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
@@ -16,23 +16,21 @@ const iFrom = from ? st.findIndex(s => s[1] === from) : 0, iTo = to ? st.findInd
 if (iFrom < 0 || iTo <= iFrom) throw new Error('from/to not on this train');
 st = st.slice(iFrom, iTo + 1);
 
-const graph = buildGraph(read('cache/rail.json')), stations = read('cache/stations.json');
+const routes = read('../data/routes.json');
 const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const legs = [];
-const pts = resolveStops(stations, tpl.stops.map(s => s[1])).slice(iFrom, iTo + 1);
-pts.forEach((p, i) => { if (!p) throw new Error(`station not in OSM: ${st[i][1]}`); });
-const near = pts.map(p => nodesNear(graph, p));
 for (let i = 1; i < st.length; i++) {
-  const path = shortestPath(graph, near[i - 1], near[i]);
-  if (!path) throw new Error(`no rail path ${st[i - 1][1]} -> ${st[i][1]}`);
-  const poly = toPolyline(graph, path);
+  const poly = legPoly(routes, st[i - 1][0], st[i][0]);
+  if (!poly) throw new Error(`no coordinates for ${st[i - 1][1]} or ${st[i][1]}; run proto/build-routes.mjs`);
+  if (poly.approx) console.warn(`! ${st[i - 1][1]}->${st[i][1]} not in routes.json: straight line (run proto/build-routes.mjs)`);
   const depMin = st[i - 1][3], arrMin = st[i][2];
   legs.push({ poly, depMin, arrMin });
   console.log(`${st[i - 1][1]} ${hhmm(depMin)} -> ${st[i][1]} ${hhmm(arrMin)}  ${poly.km.toFixed(1)} km  ${(poly.km / ((arrMin - depMin) / 60)).toFixed(0)} km/h`);
 }
 const r = simulate(legs, ymd);
 const km = legs.reduce((s, l) => s + l.poly.km, 0);
-console.log(`\n${ymd} train ${no}: ${st[0][1]} -> ${st.at(-1)[1]}, ${km.toFixed(1)} km, ${r.total} min`);
-console.log(`left (L) sun ${r.L} min (intensity ${r.Lint.toFixed(0)}) | right (R) sun ${r.R} min (intensity ${r.Rint.toFixed(0)})`);
-console.log(`tunnel ${r.tunnel} min | sun down ${r.dark} min`);
-r.timeline.forEach((t, i) => console.log(`  ${st[i][1]}->${st[i + 1][1]}: L ${t.L} R ${t.R} tunnel ${t.tunnel}`));
+const f = x => x.toFixed(1);
+console.log(`\n${ymd} train ${no}: ${st[0][1]} -> ${st.at(-1)[1]}, ${km.toFixed(1)} km, ${f(r.total)} min`);
+console.log(`left (L) sun ${f(r.L)} min (intensity ${r.Lint.toFixed(0)}) | right (R) sun ${f(r.R)} min (intensity ${r.Rint.toFixed(0)})`);
+console.log(`tunnel ${f(r.tunnel)} min | sun down ${f(r.dark)} min`);
+r.timeline.forEach((t, i) => console.log(`  ${st[i][1]}->${st[i + 1][1]}: L ${f(t.L)} R ${f(t.R)} tunnel ${f(t.tunnel)}`));

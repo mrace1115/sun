@@ -38,7 +38,7 @@ export function bearing(a, b) {
   return ((Math.atan2(y, x) / RAD) + 360) % 360;
 }
 
-// ---------- Rail graph from Overpass JSON ----------
+// ---------- Build-time only (proto/build-routes.mjs), not needed in the app ----------
 export function buildGraph(osm) {
   const coord = new Map(), adj = new Map(), main = new Set();
   for (const e of osm.elements) if (e.type === 'node') coord.set(e.id, [e.lat, e.lon]);
@@ -111,15 +111,6 @@ export function nodesNear(graph, pt, r = 0.4) {
   return [ids.reduce((b, id) => distKm(pt, graph.coord.get(id)) < distKm(pt, graph.coord.get(b)) ? id : b)];
 }
 
-export function snap(graph, pt) {
-  let best = null, bd = Infinity;
-  for (const id of graph.snapIds || graph.adj.keys()) {
-    const d = distKm(pt, graph.coord.get(id));
-    if (d < bd) { bd = d; best = id; }
-  }
-  return { id: best, km: bd };
-}
-
 // Dijkstra with a binary heap. src/dst may be one id or an array of ids (any track at the
 // station): co-located stations (SRT 수서 vs 수인분당선 수서) then resolve to the line actually linking them.
 export function shortestPath(graph, src, dst) {
@@ -156,6 +147,62 @@ export function toPolyline(graph, path) {
   return { pts, cum, tunnel, km: cum[cum.length - 1] };
 }
 
+// Douglas-Peucker in a local flat projection. Points where the tunnel flag changes are always kept,
+// so each simplified segment is wholly inside or outside a tunnel.
+// tunnel[i] belongs to segment pts[i]->pts[i+1]. Returns p (5-decimal coords, ~1 m) and
+// t (tunnel segment ranges [first, last] over p's segments).
+export function simplify(pts, tunnel, tolKm = 0.01) {
+  const kx = 111.32 * Math.cos(pts[0][0] * RAD), xy = pts.map(([la, lo]) => [lo * kx, la * 110.57]);
+  const off = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+    const f = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+    return Math.hypot(p[0] - a[0] - f * dx, p[1] - a[1] - f * dy);
+  };
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  for (let i = 1; i < tunnel.length; i++) if (tunnel[i] !== tunnel[i - 1]) keep[i] = 1;
+  const stack = [];
+  for (let i = 1, prev = 0; i < pts.length; i++) if (keep[i]) { stack.push([prev, i]); prev = i; }
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    let max = tolKm, idx = -1;
+    for (let i = a + 1; i < b; i++) { const d = off(xy[i], xy[a], xy[b]); if (d > max) { max = d; idx = i; } }
+    if (idx >= 0) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
+  }
+  const idx = [];
+  keep.forEach((k, i) => { if (k) idx.push(i); });
+  const p = idx.map(i => [Math.round(pts[i][0] * 1e5) / 1e5, Math.round(pts[i][1] * 1e5) / 1e5]);
+  const t = [];
+  for (let j = 0; j < idx.length - 1; j++) {
+    if (!tunnel[idx[j]]) continue;
+    if (t.length && t.at(-1)[1] === j - 1) t.at(-1)[1] = j; else t.push([j, j]);
+  }
+  return { p, t };
+}
+
+// ---------- App side ----------
+// data/routes.json stores one polyline per station pair, keyed "lowCode-highCode" and drawn low -> high.
+export const legKey = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
+
+// Polyline for the leg from station code a to b. A pair missing from the file (new timetable
+// pattern) falls back to a straight line between the stations, marked approx; null if no coordinates.
+export function legPoly(routes, a, b) {
+  const leg = routes.legs[legKey(a, b)];
+  let pts, tunnel;
+  if (leg) {
+    pts = leg.p.slice(); tunnel = new Array(pts.length - 1).fill(false);
+    for (const [i, j] of leg.t) for (let k = i; k <= j; k++) tunnel[k] = true;
+    if (a > b) { pts.reverse(); tunnel.reverse(); }
+  } else {
+    const sa = routes.stations[a], sb = routes.stations[b];
+    if (!sa || !sb) return null;
+    pts = [[sa[1], sa[2]], [sb[1], sb[2]]]; tunnel = [false];
+  }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distKm(pts[i - 1], pts[i]));
+  return { pts, cum, tunnel, km: cum.at(-1), approx: !leg };
+}
+
 // Position + heading at distance km along polyline
 export function at(poly, km) {
   let lo = 0, hi = poly.cum.length - 1;
@@ -176,24 +223,32 @@ export function fitToPlan(stops, planDep, planArr) {
 
 // ---------- Trip simulation ----------
 // legs: [{ poly, depMin, arrMin }] in order; minutes are KST minutes from 00:00 of runYmd.
-// Dwell time at intermediate stations counts too (heading = next leg's start).
-export function simulate(legs, runYmd, stepMin = 0.5) {
+// Integrates segment by segment at constant speed within a leg, in pieces of at most 1 minute:
+// fixed-interval sampling skipped tunnels shorter than one step (1.6 km per 30 s at 190 km/h).
+// Dwell at intermediate stations counts too (heading = next leg's start).
+export function simulate(legs, runYmd) {
   const day0 = Date.UTC(+runYmd.slice(0, 4), +runYmd.slice(4, 6) - 1, +runYmd.slice(6)) - 9 * 3600e3; // KST midnight
   const r = { L: 0, R: 0, Lint: 0, Rint: 0, tunnel: 0, dark: 0, total: 0, timeline: [] };
-  const sample = (t, s) => {
-    r.total += stepMin;
-    if (s.tunnel) { r.tunnel += stepMin; return; }
-    const sun = sunPosition(day0 + t * 60000, s.pos[0], s.pos[1]);
-    const { side, intensity } = sideOf(sun.az, sun.alt, s.heading);
-    if (!side) { r.dark += stepMin; return; }
-    r[side] += stepMin; r[side + 'int'] += intensity * stepMin;
+  const add = (t, min, pos, heading, tunnel) => {
+    r.total += min;
+    if (tunnel) { r.tunnel += min; return; }
+    const sun = sunPosition(day0 + t * 60000, pos[0], pos[1]);
+    const { side, intensity } = sideOf(sun.az, sun.alt, heading);
+    if (!side) { r.dark += min; return; }
+    r[side] += min; r[side + 'int'] += intensity * min;
   };
   for (let i = 0; i < legs.length; i++) {
-    const { poly, depMin, arrMin } = legs[i];
-    const before = { ...r };
-    for (let t = depMin; t < arrMin; t += stepMin) sample(t, at(poly, poly.km * (t - depMin) / (arrMin - depMin)));
+    const { poly, depMin, arrMin } = legs[i], before = { ...r }, minPerKm = (arrMin - depMin) / poly.km;
+    for (let k = 0; k + 1 < poly.pts.length; k++) {
+      const a = poly.pts[k], b = poly.pts[k + 1], segMin = (poly.cum[k + 1] - poly.cum[k]) * minPerKm;
+      const n = Math.ceil(segMin), heading = bearing(a, b);
+      for (let j = 0; j < n; j++) {
+        const f = (j + 0.5) / n;
+        add(depMin + poly.cum[k] * minPerKm + f * segMin, segMin / n, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], heading, poly.tunnel[k]);
+      }
+    }
     const next = legs[i + 1];
-    if (next) for (let t = arrMin; t < next.depMin; t += stepMin) sample(t, at(next.poly, 0)); // dwell
+    if (next && next.depMin > arrMin) { const s = at(next.poly, 0); add((arrMin + next.depMin) / 2, next.depMin - arrMin, s.pos, s.heading, s.tunnel); } // dwell
     r.timeline.push({ leg: i, L: r.L - before.L, R: r.R - before.R, tunnel: r.tunnel - before.tunnel });
   }
   return r;
