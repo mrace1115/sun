@@ -90,3 +90,36 @@ await writeFile(`${OUT}/plan.json`, JSON.stringify(plan));
 await writeFile(`${OUT}/stops.json`, JSON.stringify(stops));
 await writeFile(`${OUT}/meta.json`, JSON.stringify(meta, null, 1));
 console.log(`plan ${meta.planDays} days, stop templates ${meta.trains} trains`);
+
+// 3) Train types (KTX, KTX-산천, KTX-이음 …) for today's trains from TAGO, kept per number (latest wins).
+// The timetable above is already saved, so a TAGO failure only warns.
+const TAGO = 'https://apis.data.go.kr/1613000/TrainInfo';
+async function tago(op, params) {
+  const q = new URLSearchParams({ _type: 'json', numOfRows: '500', ...params });
+  const res = await fetch(`${TAGO}/${op}?serviceKey=${KEY}&${q}`, { signal: AbortSignal.timeout(60000) });
+  const j = await res.json();
+  if (j.response?.header?.resultCode !== '00') throw new Error(`${op}: ${JSON.stringify(j).slice(0, 200)}`);
+  return [].concat(j.response.body.items?.item || []); // TAGO sends items: "" when empty
+}
+try {
+  const types = await readJson(`${OUT}/types.json`, {});
+  const node = {}; // TAGO station name -> id
+  for (const c of await tago('GetCtyCodeList', {}))
+    for (const s of await tago('GetCtyAcctoTrainSttnList', { cityCode: c.citycode })) node[s.nodename] = s.nodeid;
+  const ALIAS = { 여수엑스포: '여수EXPO' };
+  const id = n => node[ALIAS[n] || n.replace(/^S(?=[가-힣])/, '')]; // "S수서" -> "수서"
+  const pairs = new Set((plan[today] || []).map(r => `${r[2]}>${r[4]}`));
+  let found = 0; const skipped = [];
+  for (const pair of pairs) {
+    const [a, b] = pair.split('>').map(id);
+    if (!a || !b) { skipped.push(pair); continue; }
+    for (const t of await tago('GetStrtpntAlocFndTrainInfo', { depPlaceId: a, arrPlaceId: b, depPlandTime: today })) {
+      types[String(t.trainno).padStart(5, '0')] = [t.traingradename, today]; found++;
+    }
+  }
+  await writeFile(`${OUT}/types.json`, JSON.stringify(types));
+  console.log(`types: ${found} trains from ${pairs.size - skipped.length} station pairs, ${Object.keys(types).length} known` +
+    (skipped.length ? `; no TAGO station for ${skipped.join(', ')}` : ''));
+} catch (e) {
+  console.log(`::warning::train types not updated: ${e.message}`);
+}

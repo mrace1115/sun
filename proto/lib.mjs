@@ -247,6 +247,14 @@ export function findTrains(stops, plan, from, to, ymd) {
   return out.sort((a, b) => a.dep - b.dep);
 }
 
+// Window seat letter on a side for trains with A–D seats. The letters are fixed to the car: on 코레일톡
+// seat maps (KTX 1·2, 산천 62, 청룡 21, 이음 801) A was left of travel on 하행 (D) and right on 상행 (U).
+export const windowSeat = (side, updown) => (side === 'L') === (updown === 'D') ? 'A' : 'D';
+
+// Does the train have A–D seats? TAGO type when known, else the number: KTX family is below 1000
+// (coupled sets 9000+), conventional trains 1000+. shortcut: 4000-series KTX without a type get no letters.
+export const letterSeats = (no, type) => type ? /^(KTX|SRT)/.test(type) : +no % 9000 < 1000;
+
 // Which window to pick, by sunlight intensity rather than minutes: near the track axis the sun grazes
 // both windows and a few degrees of heading flip which side a minute is counted on.
 export function recommend(r) {

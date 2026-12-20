@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend } from './lib.mjs';
+import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend, windowSeat, letterSeats } from './lib.mjs';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 const kst = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 9, mi);
@@ -101,4 +101,11 @@ let rec = recommend({ Lint: 4, Rint: 61 });
 assert.deepEqual([rec.sunny, rec.shady, rec.close], ['R', 'L', false]);
 assert.equal(recommend({ Lint: 0.2, Rint: 0.3 }).sunny, null);
 assert.equal(recommend({ Lint: 10, Rint: 12 }).close, true);
+// Seat letters: 하행 A = left, 상행 A = right (from 코레일톡 seat maps)
+assert.deepEqual(['L', 'R'].map(s => windowSeat(s, 'D')), ['A', 'D']);
+assert.deepEqual(['L', 'R'].map(s => windowSeat(s, 'U')), ['D', 'A']);
+assert.deepEqual([letterSeats('00037', 'KTX'), letterSeats('04021', 'KTX'), letterSeats('01001', 'ITX-새마을'), letterSeats('01151', '무궁화호')],
+  [true, true, false, false], 'TAGO type wins');
+assert.deepEqual([letterSeats('00037'), letterSeats('09045'), letterSeats('01001'), letterSeats('04021')],
+  [true, true, false, false], 'number rule without a type');
 console.log('lib tests passed');
