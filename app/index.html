@@ -37,11 +37,22 @@
   @media (prefers-color-scheme: dark) { .warn { color: #f5b041; } }
   ul.notes { padding-left: 18px; font-size: .9rem; color: var(--muted); }
   details li { font-size: .9rem; }
+  .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0 4px; }
+  .modes button { padding: 8px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .modes button[aria-pressed="true"] { border-color: var(--accent); outline: 2px solid var(--accent); font-weight: 600; }
   footer { font-size: .8rem; margin-top: 24px; }
 </style>
 </head>
 <body>
 <h1>햇빛 창가</h1>
+<nav class="modes" aria-label="교통수단">
+  <button type="button" data-mode="train" aria-pressed="true">🚆 기차</button>
+  <button type="button" data-mode="bus" aria-pressed="false">🚌 버스</button>
+  <button type="button" data-mode="car" aria-pressed="false">🚗 자가용</button>
+  <button type="button" data-mode="plane" aria-pressed="false">✈️ 비행기</button>
+</nav>
+<section id="soon" class="card" hidden><h2></h2><p class="muted">추후 공개 예정이에요. 지금은 기차만 쓸 수 있어요.</p></section>
+<div id="train">
 <p class="sub">기차에서 왼쪽·오른쪽 창가 중 어디에 해가 드는지 알려드려요.</p>
 <div class="row">
   <div><label for="from">출발역</label><input id="from" list="stations" autocomplete="off" placeholder="예: 서울"></div>
@@ -57,6 +68,7 @@
 <p id="status" role="status" class="muted">시간표를 불러오는 중…</p>
 <ul id="trains"></ul>
 <section id="result" aria-live="polite"></section>
+</div>
 <footer>
   <p id="updated"></p>
   <p>선로: © OpenStreetMap contributors (ODbL) · 시간표: 한국철도공사 공공데이터</p>

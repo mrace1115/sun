@@ -12,6 +12,15 @@ const kstNow = () => new Date(Date.now() + 9 * 3600e3); // read with getUTC* = K
 const today = () => kstNow().toISOString().slice(0, 10);
 const nowHHMM = () => `${pad(kstNow().getUTCHours())}:${pad(kstNow().getUTCMinutes())}`;
 
+// only the train mode exists; the other modes show a placeholder. ?. : a cached older index.html has no tabs
+$('.modes')?.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('.modes button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  const train = b.dataset.mode === 'train';
+  $('#train').hidden = !train; $('#soon').hidden = train;
+  $('#soon h2').textContent = b.textContent.replace(/^\S+\s/, '');
+});
+
 const el = { from: $('#from'), to: $('#to'), date: $('#date'), time: $('#time'), num: $('#num'),
   trains: $('#trains'), result: $('#result'), status: $('#status') };
 let data, names, shown = [];
