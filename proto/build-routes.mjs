@@ -2,8 +2,10 @@
 // Usage: node proto/build-routes.mjs
 // Downloads OSM rail data into proto/cache/ when missing (delete that folder to refresh it).
 // Re-run after timetable changes add new station pairs; until then the app draws those legs straight.
+// Then run proto/build-scenery.mjs: this script writes routes.json without the water views.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import { overpass } from './overpass.mjs';
 import { buildGraph, resolveStops, nodesNear, shortestPath, toPolyline, simplify, legKey, legPoly, simulate, distKm } from './lib.mjs';
 
 const TOL_KM = 0.01; // 10 m simplification tolerance
@@ -12,27 +14,8 @@ const QUERIES = {
   'rail.json': `[out:json][timeout:450];way["railway"="rail"](${BBOX})->.w;.w out body;node(w.w);out skel qt;`,
   'stations.json': `[out:json][timeout:200];nwr["railway"~"^(station|halt)$"]["name"](${BBOX});out center tags;`,
 };
-const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const cache = f => new URL(`cache/${f}`, import.meta.url);
 const read = u => JSON.parse(readFileSync(u, 'utf8'));
-
-async function overpass(query) {
-  for (let i = 0; i < 6; i++) {
-    try {
-      const res = await fetch(SERVERS[i % SERVERS.length], { method: 'POST', body: new URLSearchParams({ data: query }),
-        headers: { 'User-Agent': 'rail-sun-routes/0.1' }, signal: AbortSignal.timeout(600e3) });
-      const text = await res.text();
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const j = JSON.parse(text);
-      if (j.remark) throw new Error(j.remark); // Overpass reports timeouts here, with partial data
-      return text;
-    } catch (e) {
-      console.warn(`overpass: ${e.message.slice(0, 120)}; retrying`);
-      await new Promise(r => setTimeout(r, 20e3 * (i + 1)));
-    }
-  }
-  throw new Error('Overpass unavailable; try again later');
-}
 
 mkdirSync(cache(''), { recursive: true });
 for (const [f, q] of Object.entries(QUERIES)) {

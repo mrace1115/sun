@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend, windowSeat, letterSeats } from './lib.mjs';
+import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend, windowSeat, letterSeats, VIEW, flipView } from './lib.mjs';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 const kst = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 9, mi);
@@ -53,6 +53,18 @@ near(r.tunnel, 30 * (cum[2] - cum[1]) / cum[3], 1e-9, 'short tunnel exact'); nea
 // Dwell between legs counts at the next leg's start
 r = simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 720, arrMin: 780 }, { poly: poly([[36, 128], [36, 129]]), depMin: 785, arrMin: 800 }], '20261221');
 near(r.total, 80, 1e-9, 'run + dwell + run');
+// Water views count in daylight only, on the side stored for the segment
+const wpoly = { ...poly([[36, 127], [36, 128]]), view: [VIEW.seaR] };
+r = simulate([{ poly: wpoly, depMin: 720, arrMin: 780 }], '20261221');
+assert.deepEqual([r.seaR, r.seaL, r.lakeR], [60, 0, 0], 'sea on the right at noon');
+assert.equal(simulate([{ poly: wpoly, depMin: 180, arrMin: 240 }], '20261221').seaR, 0, 'no view at night');
+assert.equal(flipView(flipView(13)), 13);
+// Winter sunset (~17:20, sun in the WSW): eastbound sees it on the right, westbound on the left
+r = simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 1000, arrMin: 1080 }], '20261221');
+assert.ok(r.glowR > 5 && r.glowL === 0 && r.glowFrom > 1000 && r.glowTo < 1080, `eastbound glow ${r.glowR} ${r.glowFrom}-${r.glowTo}`);
+r = simulate([{ poly: poly([[36, 128], [36, 127]]), depMin: 1000, arrMin: 1080 }], '20261221');
+assert.ok(r.glowL > 5 && r.glowR === 0, 'westbound glow on the left');
+assert.equal(simulate([{ poly: poly([[36, 127], [36, 128]]), depMin: 720, arrMin: 780 }], '20261221').glowFrom, null, 'no glow at noon');
 near(at(poly([[36, 127], [36, 128]]), 50).pos[1], 127.5, 1e-9, 'interpolation');
 // Template ran 10 min late at the end; plan says 100..200 -> stretched back
 const fit = fitToPlan([['a', 'A', null, 100], ['b', 'B', 150, 152], ['c', 'C', 210, null]], 100, 200);
@@ -67,12 +79,12 @@ assert.deepEqual(simplify(line(5), [true, true, false, false]), { p: [[36, 127],
 
 // legPoly: stored low->high, reversed for high->low, straight line when the pair is missing
 const routes = { stations: { 100: ['A', 36, 127], 200: ['B', 36, 128], 300: ['C', 37, 128] },
-  legs: { '100-200': { p: [[36, 127], [36, 127.5], [36, 128]], t: [[1, 1]] } } };
+  legs: { '100-200': { p: [[36, 127], [36, 127.5], [36, 128]], t: [[1, 1]], w: [[0, 0, VIEW.seaR | VIEW.lakeL]] } } };
 let lp = legPoly(routes, '100', '200');
-assert.deepEqual([lp.pts[0], lp.tunnel, lp.approx], [[36, 127], [false, true], false]);
+assert.deepEqual([lp.pts[0], lp.tunnel, lp.approx, lp.view], [[36, 127], [false, true], false, [VIEW.seaR | VIEW.lakeL, 0]]);
 near(lp.km, distKm([36, 127], [36, 128]), 0.001, 'leg length'); // two chords vs one great circle differ by ~0.3 m
 lp = legPoly(routes, '200', '100');
-assert.deepEqual([lp.pts, lp.tunnel], [[[36, 128], [36, 127.5], [36, 127]], [true, false]]);
+assert.deepEqual([lp.pts, lp.tunnel, lp.view], [[[36, 128], [36, 127.5], [36, 127]], [true, false], [0, VIEW.seaL | VIEW.lakeR]], 'reversed: sides swap');
 assert.deepEqual(routes.legs['100-200'].p[0], [36, 127], 'stored leg not mutated');
 lp = legPoly(routes, '200', '300');
 assert.deepEqual([lp.pts, lp.approx], [[[36, 128], [37, 128]], true]);

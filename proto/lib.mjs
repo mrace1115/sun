@@ -21,9 +21,13 @@ export function sunPosition(dateMs, lat, lon) {
 // intensity = cosine of the incidence angle on a vertical side window (0..1).
 export function sideOf(sunAz, sunAlt, heading) {
   if (sunAlt <= 0) return { side: null, intensity: 0 };
-  const rel = (((sunAz - heading) % 360) + 360) % 360;
-  const intensity = Math.cos(sunAlt * RAD) * Math.abs(Math.sin(rel * RAD));
-  return { side: rel < 180 ? 'R' : 'L', intensity };
+  const { side, across } = sideTo(sunAz, heading);
+  return { side, intensity: Math.cos(sunAlt * RAD) * across };
+}
+// Side of a compass direction relative to travel; across = |sin| of the angle off the track axis (0 ahead, 1 abeam)
+export function sideTo(az, heading) {
+  const rel = (((az - heading) % 360) + 360) % 360;
+  return { side: rel < 180 ? 'R' : 'L', across: Math.abs(Math.sin(rel * RAD)) };
 }
 
 // ---------- Geometry ----------
@@ -186,22 +190,28 @@ export const legKey = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
 
 // Polyline for the leg from station code a to b. A pair missing from the file (new timetable
 // pattern) falls back to a straight line between the stations, marked approx; null if no coordinates.
+// view[k]: water beside segment k as VIEW bits (leg.w ranges [first, last, bits], drawn low -> high).
 export function legPoly(routes, a, b) {
   const leg = routes.legs[legKey(a, b)];
-  let pts, tunnel;
+  let pts, tunnel, view;
   if (leg) {
-    pts = leg.p.slice(); tunnel = new Array(pts.length - 1).fill(false);
+    pts = leg.p.slice(); tunnel = new Array(pts.length - 1).fill(false); view = new Array(pts.length - 1).fill(0);
     for (const [i, j] of leg.t) for (let k = i; k <= j; k++) tunnel[k] = true;
-    if (a > b) { pts.reverse(); tunnel.reverse(); }
+    for (const [i, j, m] of leg.w || []) for (let k = i; k <= j; k++) view[k] = m;
+    if (a > b) { pts.reverse(); tunnel.reverse(); view = view.reverse().map(flipView); }
   } else {
     const sa = routes.stations[a], sb = routes.stations[b];
     if (!sa || !sb) return null;
-    pts = [[sa[1], sa[2]], [sb[1], sb[2]]]; tunnel = [false];
+    pts = [[sa[1], sa[2]], [sb[1], sb[2]]]; tunnel = [false]; view = [0];
   }
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distKm(pts[i - 1], pts[i]));
-  return { pts, cum, tunnel, km: cum.at(-1), approx: !leg };
+  return { pts, cum, tunnel, view, km: cum.at(-1), approx: !leg };
 }
+
+// Water beside the track, left/right of travel: sea, or a big river or lake
+export const VIEW = { seaL: 1, seaR: 2, lakeL: 4, lakeR: 8 };
+export const flipView = m => ((m & 5) << 1) | ((m & 10) >> 1); // travelling the other way swaps the sides
 
 // Position + heading at distance km along polyline
 export function at(poly, km) {
@@ -271,11 +281,18 @@ export function recommend(r) {
 // Dwell at intermediate stations counts too (heading = next leg's start).
 export function simulate(legs, runYmd) {
   const day0 = Date.UTC(+runYmd.slice(0, 4), +runYmd.slice(4, 6) - 1, +runYmd.slice(6)) - 9 * 3600e3; // KST midnight
-  const r = { L: 0, R: 0, Lint: 0, Rint: 0, tunnel: 0, dark: 0, total: 0, timeline: [] };
-  const add = (t, min, pos, heading, tunnel) => {
+  const r = { L: 0, R: 0, Lint: 0, Rint: 0, tunnel: 0, dark: 0, total: 0, timeline: [],
+    seaL: 0, seaR: 0, lakeL: 0, lakeR: 0, glowL: 0, glowR: 0, glowFrom: null, glowTo: null };
+  const add = (t, min, pos, heading, tunnel, view = 0) => {
     r.total += min;
     if (tunnel) { r.tunnel += min; return; }
     const sun = sunPosition(day0 + t * 60000, pos[0], pos[1]);
+    if (sun.alt > -6) for (const k in VIEW) if (view & VIEW[k]) r[k] += min; // water views count until civil dusk
+    if (sun.alt > -4 && sun.alt < 6) { // sunrise/sunset glow: sun low, just above or below the horizon
+      const g = sideTo(sun.az, heading);
+      r['glow' + g.side] += g.across * min;
+      r.glowFrom ??= t; r.glowTo = t;
+    }
     const { side, intensity } = sideOf(sun.az, sun.alt, heading);
     if (!side) { r.dark += min; return; }
     r[side] += min; r[side + 'int'] += intensity * min;
@@ -287,7 +304,7 @@ export function simulate(legs, runYmd) {
       const n = Math.ceil(segMin), heading = bearing(a, b);
       for (let j = 0; j < n; j++) {
         const f = (j + 0.5) / n;
-        add(depMin + poly.cum[k] * minPerKm + f * segMin, segMin / n, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], heading, poly.tunnel[k]);
+        add(depMin + poly.cum[k] * minPerKm + f * segMin, segMin / n, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], heading, poly.tunnel[k], poly.view?.[k]);
       }
     }
     const next = legs[i + 1];

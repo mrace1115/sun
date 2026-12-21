@@ -78,6 +78,12 @@ function showResult(t) {
   else if (rec.close) advice = `<p>양쪽 차이가 크지 않아요. ${side(rec.sunny)} 창가가 조금 더 밝아요.</p>`;
   else advice = `<p><span class="tag shade">햇빛 피하기</span> <b>${side(rec.shady)}</b> 창가</p>` +
     `<p><span class="tag sun">햇빛 쬐기</span> <b>${side(rec.sunny)}</b> 창가</p>`;
+  const more = (l, r) => l >= r ? 'L' : 'R';
+  const view = (tag, l, r) => l + r >= 1 ? `<p><span class="tag sea">${tag}</span> <b>${side(more(l, r))}</b> 창가 ` +
+    `<span class="muted">왼쪽 ${min(l)} · 오른쪽 ${min(r)}</span></p>` : '';
+  const scenery = view('바다', r.seaL, r.seaR) + view('강·호수', r.lakeL, r.lakeR) +
+    (r.glowL + r.glowR >= 1 ? `<p><span class="tag sun">${r.glowFrom % 1440 < 720 ? '일출' : '노을'} ` +
+      `${hhmm(Math.round(r.glowFrom))}~${hhmm(Math.round(r.glowTo))}</span> <b>${side(more(r.glowL, r.glowR))}</b> 창가</p>` : '');
   const warns = [
     !t.confirmed && '이 날짜는 운행계획이 아직 없어 최근 운행 기록으로 계산했어요. 실제 운행 여부를 확인하세요.',
     t.confirmed && !t.fitted && '운행계획과 기록의 구간이 달라 최근 운행 기록의 시각으로 계산했어요.',
@@ -98,10 +104,14 @@ function showResult(t) {
     <details><summary>구간별 보기</summary><ul>${r.timeline.map((s, i) =>
       `<li>${esc(t.stops[i][1])} → ${esc(t.stops[i + 1][1])}: 왼쪽 ${min(s.L)} · 오른쪽 ${min(s.R)} · 터널 ${min(s.tunnel)}</li>`).join('')}</ul></details>
   </div>
+  <div class="card"><h2>풍경</h2>
+    ${scenery || '<p class="muted">이 구간에서는 낮 동안 바다나 큰 강·호수가 거의 보이지 않아요.</p>'}
+  </div>
   <ul class="notes">
     <li>왼쪽·오른쪽은 열차 진행 방향을 바라볼 때 기준이에요. 역방향 좌석이면 내 몸 기준으로는 반대예요.</li>
     ${letters ? '<li>A·D열은 창가, B·C열은 통로 좌석이에요. 역방향 좌석이어도 같은 열이면 같은 창가예요.</li>' : ''}
     <li>맑은 날 기준이에요. 구름, 산, 건물 그림자는 반영하지 않았어요.</li>
+    <li>풍경은 선로에서 물까지의 거리로만 계산해요 (바다 2km, 강·호수 1km 이내). 산이나 방음벽에 가려질 수 있어요.</li>
     <li>시각은 운행계획 기준이며 지연은 반영하지 않았어요.</li>
   </ul>`;
   el.result.scrollIntoView({ behavior: 'smooth', block: 'start' }); // on a phone it starts below the list
