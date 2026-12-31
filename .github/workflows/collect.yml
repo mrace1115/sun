@@ -2,6 +2,7 @@ name: collect-timetable
 on:
   schedule:
     - cron: '0 18 * * *'   # 03:00 KST daily
+    - cron: '0 21 * * *'   # 06:00 KST, on another machine: some days the first cannot reach the API (else it skips)
   workflow_dispatch:
 permissions:
   contents: write
@@ -12,6 +13,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # the branch as it is now: this run may have waited for the other one
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*   # Node 20 is EOL; local tests ran on 26

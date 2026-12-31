@@ -8,7 +8,7 @@ const BASE = 'https://apis.data.go.kr/B551457/run/v2';
 const OUT = process.argv[2] || 'data';
 const BACKFILL_DAYS = 14; // first run: build stop templates from the last two weeks
 
-const kstToday = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
+const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
 const addDays = (ymd, n) => {
   const d = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6) + n));
   return d.toISOString().slice(0, 10).replace(/-/g, '');
@@ -48,9 +48,13 @@ async function fetchDay(op, ymd) {
 
 const readJson = async (f, dflt) => { try { return JSON.parse(await readFile(f, 'utf8')); } catch { return dflt; } };
 
-const today = kstToday();
+const today = kstDay();
 await mkdir(OUT, { recursive: true });
 const meta = await readJson(`${OUT}/meta.json`, {});
+if (process.env.GITHUB_EVENT_NAME === 'schedule' && meta.updated && kstDay(Date.parse(meta.updated)) === today) {
+  console.log('already collected today');
+  process.exit(0);
+}
 
 // 1) Plan: today .. until the API runs out (about one month ahead)
 const plan = {};
