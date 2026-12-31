@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>햇빛 창가</title>
-<meta name="description" content="기차 왼쪽·오른쪽 창가 중 어디에 해가 드는지 비교합니다">
+<meta name="description" content="기차와 자가용의 왼쪽·오른쪽 중 어디에 해가 드는지 비교합니다">
 <meta name="theme-color" content="#1d3557">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -12,7 +12,7 @@
   :root { color-scheme: light dark; --accent: #f5a524; --shade: #457b9d; --muted: #5f6670; --card: #f2f4f7; --line: #cfd4db; }
   @media (prefers-color-scheme: dark) { :root { --card: #1e2228; --line: #3b414a; --muted: #a3aab4; } }
   * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 560px; padding: 16px; font: 16px/1.5 system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 560px; padding: 16px; font: 16px/1.5 system-ui, sans-serif; word-break: keep-all; overflow-wrap: break-word; }
   h1 { font-size: 1.4rem; margin: 0; }
   h2 { font-size: 1.1rem; margin: 0 0 8px; }
   .sub, .muted, footer { color: var(--muted); }
@@ -22,9 +22,10 @@
   input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
   .row { display: flex; gap: 8px; align-items: flex-end; }
   .row > div { flex: 1; min-width: 0; }
-  #swap { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
-  #trains { list-style: none; padding: 0; margin: 12px 0; max-height: 45vh; overflow-y: auto; }
-  #trains button { width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #swap, #carSwap { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #trains, #places { list-style: none; padding: 0; margin: 12px 0; max-height: 45vh; overflow-y: auto; }
+  #places:empty { display: none; }
+  #trains button, #places button { width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
   #trains button[aria-pressed="true"] { border-color: var(--accent); outline: 2px solid var(--accent); }
   #trains b { display: inline-block; min-width: 3.2em; }
   .card { background: var(--card); border-radius: 12px; padding: 14px; margin: 12px 0; }
@@ -38,8 +39,17 @@
   ul.notes { padding-left: 18px; font-size: .9rem; color: var(--muted); }
   details li { font-size: .9rem; }
   .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0 4px; }
-  .modes button { padding: 8px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .modes button { padding: 8px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: .9rem; }
   .modes button[aria-pressed="true"] { border-color: var(--accent); outline: 2px solid var(--accent); font-weight: 600; }
+  #carForm [type="submit"] { width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 8px; background: var(--accent); color: #111; font-weight: 600; }
+  .sides { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .sides div { flex: 1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .sides div:last-child { flex-basis: 100%; }
+  .sides dt { font-size: .9rem; color: var(--muted); } .sides dd { margin: 0; font-size: 1.25rem; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 7px 4px; text-align: left; font-weight: 400; border-bottom: 1px solid var(--line); }
+  thead th { font-size: .9rem; color: var(--muted); }
+  tr[aria-current] > * { font-weight: 700; }
   footer { font-size: .8rem; margin-top: 24px; }
 </style>
 </head>
@@ -51,7 +61,25 @@
   <button type="button" data-mode="car" aria-pressed="false">🚗 자가용</button>
   <button type="button" data-mode="plane" aria-pressed="false">✈️ 비행기</button>
 </nav>
-<section id="soon" class="card" hidden><h2></h2><p class="muted">추후 공개 예정이에요. 지금은 기차만 쓸 수 있어요.</p></section>
+<section id="soon" class="card" hidden><h2></h2><p class="muted">추후 공개 예정이에요. 지금은 기차와 자가용을 쓸 수 있어요.</p></section>
+<div id="car" hidden>
+<p class="sub">자가용으로 갈 때 해가 드는 쪽과 정면 눈부심 시간을 알려드려요.</p>
+<form id="carForm">
+<div class="row">
+  <div><label for="carFrom">출발지</label><input id="carFrom" type="search" enterkeyhint="search" autocomplete="off" placeholder="예: 판교역"></div>
+  <button type="button" id="carSwap" aria-label="출발지와 도착지 바꾸기">⇄</button>
+  <div><label for="carTo">도착지</label><input id="carTo" type="search" enterkeyhint="search" autocomplete="off" placeholder="예: 시청역"></div>
+</div>
+<div class="row">
+  <div><label for="carDate">날짜</label><input id="carDate" type="date"></div>
+  <div><label for="carTime">출발 시각</label><input id="carTime" type="time"></div>
+</div>
+<button type="submit">햇빛 시간 계산하기</button>
+</form>
+<p id="carStatus" role="status" class="muted"></p>
+<ul id="places"></ul>
+<section id="carResult" aria-live="polite"></section>
+</div>
 <div id="train">
 <p class="sub">기차에서 왼쪽·오른쪽 창가 중 어디에 해가 드는지 알려드려요.</p>
 <div class="row">
@@ -71,7 +99,7 @@
 </div>
 <footer>
   <p id="updated"></p>
-  <p>선로: © OpenStreetMap contributors (ODbL) · 시간표: 한국철도공사 공공데이터</p>
+  <p>선로·도로 터널: © OpenStreetMap contributors (ODbL) · 시간표: 한국철도공사 공공데이터 · 장소·자동차 경로: 카카오 · 구름 예보: Open-Meteo (<a href="https://creativecommons.org/licenses/by/4.0/deed.ko" target="_blank" rel="noopener">CC BY 4.0</a>, 햇빛 시간으로 바꿔 계산)</p>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

@@ -1,3 +1,5 @@
 .env
 proto/cache/
 .claude/
+.dev.vars*
+.wrangler/

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend, windowSeat, letterSeats, VIEW, flipView } from './lib.mjs';
+import { sunPosition, sideOf, bearing, normName, shortestPath, simulate, at, fitToPlan, resolveStops, simplify, legPoly, distKm, findTrains, recommend, windowSeat, letterSeats, VIEW, flipView, tunnelGrid, inTunnel, roadLegs, shiftLegs, sunThrough } from './lib.mjs';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
 const kst = (y, m, d, h, mi) => Date.UTC(y, m - 1, d, h - 9, mi);
@@ -12,6 +12,9 @@ near(s.alt, 90 - 37.5665 - 23.44, 0.6, 'winter noon alt'); near(s.az, 180, 3, 'w
 s = sunPosition(kst(2026, 12, 21, 9, 0), 37.5665, 126.978);
 assert.ok(s.az > 110 && s.az < 150 && s.alt > 5 && s.alt < 20, 'winter morning sun is low in SE');
 assert.ok(sunPosition(kst(2026, 12, 21, 3, 0), 37.5665, 126.978).alt < 0, 'night');
+// Published values: Li et al. (arXiv:1808.04436) table 1, Cambridge MA, 20 Jan 2018 8:00 and 20 Jun 2018 19:00 local time
+near(sunPosition(Date.UTC(2018, 0, 20, 13), 42.376, -71.117).az, 125.87, 0.4, 'published azimuth, winter morning');
+near(sunPosition(Date.UTC(2018, 5, 20, 23), 42.376, -71.117).az, 289.92, 0.4, 'published azimuth, summer evening');
 
 // Travelling north, sun in the east -> right side; travelling south, sun in the south-east -> left
 assert.equal(sideOf(90, 30, 0).side, 'R');
@@ -120,4 +123,61 @@ assert.deepEqual([letterSeats('00037', 'KTX'), letterSeats('04021', 'KTX'), lett
   [true, true, false, false], 'TAGO type wins');
 assert.deepEqual([letterSeats('00037'), letterSeats('09045'), letterSeats('01001'), letterSeats('04021')],
   [true, true, false, false], 'number rule without a type');
+
+// Car: sun from the side, from ahead or behind, and glare. On 3/20 at 17:30 the sun is low in the west (az ~262, alt ~13)
+const drive = (a, b, dep) => { const x = simulate([{ poly: poly([a, b]), depMin: dep, arrMin: dep + 10 }], '20260320'); return [x.sideL, x.sideR, x.glare, x.L + x.R].map(Math.round); };
+assert.deepEqual(drive([36, 128], [36, 127.9], 1050), [0, 0, 10, 10], 'west into the low sun: glare, no side');
+assert.deepEqual(drive([36, 127.9], [36, 128], 1050), [0, 0, 0, 10], 'east with the sun behind: neither');
+assert.deepEqual(drive([36, 128], [36.1, 128], 1050), [10, 0, 0, 10], 'north: on the left');
+assert.deepEqual(drive([36.1, 128], [36, 128], 750), [0, 0, 0, 10], 'south at noon: ahead but too high for glare');
+assert.deepEqual(drive([36, 128], [36, 127.9], 1200), [0, 0, 0, 0], 'after sunset');
+
+// Car mode. One straight east-west tunnel, 127.01 to 127.02 at 36 N (~900 m), stored as steps of 1e-5 degrees
+const tg = tunnelGrid({ tunnels: [[3600000, 12701000, 0, 1000]] });
+assert.equal(inTunnel(tg, [36, 127.015], 90, 0.04), true); assert.equal(inTunnel(tg, [36, 127.015], 270, 0.04), true, 'either direction');
+assert.equal(inTunnel(tg, [36, 127.015], 0, 0.04), false, 'a road crossing over it');
+assert.equal(inTunnel(tg, [36.001, 127.015], 90, 0.04), false, 'a parallel road 110 m away');
+assert.equal(inTunnel(tg, [36, 127.022], 90, 0.04), false, 'past the end');
+assert.equal(inTunnel(tg, [35.9999, 127.015], 90, 0.04), true, 'found from the next cell');
+assert.equal(inTunnel(tunnelGrid({ tunnels: [[3600000, 12700000, 0, 5000]] }), [36, 127.025], 90, 0.04), true, 'middle of a 4.5 km piece');
+// Kakao route: roads with their own durations, vertexes as flat lon, lat
+const road = (name, duration, ...vertexes) => ({ name, duration, vertexes });
+const trip = roadLegs({ summary: { duration: 420 }, sections: [{ guides: [], roads: [road('큰길', 180, 127, 36, 127.03, 36)] },
+  { guides: [], roads: [road('서부간선지하도로', 120, 127.03, 36, 127.04, 36), road('짧은길', 60, 127.04, 36, 127.04, 36), road('남산터널길', 60, 127.04, 36, 127.05, 36)] }] }, 720, tg);
+r = simulate(trip, '20261221');
+near(r.total, 7, 1e-9, 'every road duration counts, also of one without length');
+near(simulate(roadLegs({ summary: { duration: 66 }, sections: [{ guides: [], roads: [road('큰길', 60, 127, 36, 127.03, 36)] }] }, 720, tg), '20261221').total, 1.1, 1e-9, "Kakao's total time");
+near(r.tunnel, 1 + 2, 0.15, 'a third of the 3 min road, and the underground road by its name');
+near(r.R, 4, 0.15, 'eastbound at noon: the rest is sun on the right'); assert.equal(r.L, 0);
+assert.ok(trip[0].poly.cum.every((km, i, c) => !i || km - c[i - 1] <= 0.0501), 'pieces of at most 50 m');
+assert.deepEqual(shiftLegs(trip, -30).map(l => l.depMin), trip.map(l => l.depMin - 30));
+assert.equal(trip[0].depMin, 720, 'original not changed');
+// In the tunnel or on the road beside it? Drive east past it, with guides [Kakao type, lon where it is given]
+const into = (guides, lat = 36) => simulate(roadLegs({ summary: { duration: 60 }, sections: [{ guides: guides.map(([type], i) => ({ type, road_index: i })),
+  roads: guides.map(([, lon], i) => road('큰길', 60, lon, lat, guides[i + 1]?.[1] ?? 127.03, lat)) }] }, 720, tg), '20261221').tunnel > 0;
+assert.equal(into([[100, 127], [5, 127.0098]]), true, 'bearing left at the entrance');
+assert.equal(into([[100, 127], [17, 127.003]]), true, 'beside some other underpass, more than 400 m before');
+assert.equal(into([[100, 127]], 36.0002), false, '22 m to the side');
+assert.equal(into([[100, 127.0098]]), false, 'starting there');
+assert.equal(into([[100, 127], [2, 127.0098]]), false, 'turning onto it');
+assert.equal(into([[100, 127], [17, 127.007]]), false, 'sent beside it');
+assert.equal(into([[100, 127], [17, 127.007], [2, 127.008]]), false, 'sent beside it, then a turn');
+// A tunnel mapped askew: 0 m off at the entrance, 33 m at the end
+near(simulate(roadLegs({ summary: { duration: 60 }, sections: [{ guides: [], roads: [road('큰길', 60, 127, 36, 127.03, 36)] }] }, 720, tunnelGrid({ tunnels: [[3600000, 12701000, 30, 1000]] })), '20261221').tunnel, 0.33, 0.04, 'stays in to the end');
+
+// Clouds. ECMWF's beam for Seoul as forecast the day before: 9.2 h of sun were observed on Nov 21, none on Dec 10
+const seoul = [37.57, 126.97], cloudy = (beam, ymd) => (h, pos = seoul) => sunThrough({ '37.5,127': beam }, ymd)(h * 60 + 30, pos);
+const nov21 = cloudy([0, 0, 0, 0, 0, 0, 0, 0, 45, 433, 629, 712, 756, 770, 756, 697, 570, 263, 0, 0, 0, 0, 0, 0], '20261121');
+const dec10 = cloudy([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 4, 6, 7, 0, 0, 0, 0, 0, 0, 0], '20261210');
+for (const h of [7, 8, 12, 16, 17]) { near(nov21(h), 1, 0.01, `clear sky at ${h}:30, sunrise 7:20 and sunset 17:17 too`); near(dec10(h), 0, 0.01, `grey at ${h}:30`); }
+assert.equal(dec10(12, [35.1, 129.03]), 1, 'no forecast for the place'); assert.equal(dec10(30), 1, 'nor for the next day');
+// Seoul at noon on an equinox: sun 52 deg up, air mass 1.26, clear beam 1353 * 0.6 ** 1.26 ** 0.678 = 744; 300 is 40% of it
+near(cloudy(Array(24).fill(300), '20260320')(12), (300 / 744 - 0.2) / 0.8, 0.02, 'part of the beam');
+const one = cloudy(Array.from({ length: 24 }, (_, i) => i === 13 ? 2000 : 0), '20260320'); // the beam from 12:00 to 13:00
+assert.deepEqual([10, 11, 12, 13, 14].map(h => one(h) > 0), [false, true, true, true, false], 'counts for its own hour and the ones beside it');
+const plain = simulate(trip, '20261221'), veiled = simulate(trip, '20261221', () => 0.25);
+for (const k of ['L', 'R', 'Lint', 'Rint', 'sideL', 'sideR']) near(veiled[k], plain[k] / 4, 1e-9, k);
+near(veiled.cloud, (plain.L + plain.R) * 0.75, 1e-9, 'the rest is cloud');
+for (const k of ['tunnel', 'dark', 'total']) assert.equal(veiled[k], plain[k], k);
+assert.equal(plain.cloud, 0); assert.deepEqual(simulate(trip, '20261221', () => 1), plain, 'a clear forecast changes nothing');
 console.log('lib tests passed');

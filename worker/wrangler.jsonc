@@ -1,0 +1,11 @@
+// Deploy: npx wrangler@4 deploy -c worker/wrangler.jsonc
+// The Kakao key is a secret, set once: npx wrangler@4 secret put KAKAO_REST_KEY -c worker/wrangler.jsonc
+{
+  "name": "sun-relay",
+  "main": "relay.mjs",
+  "compatibility_date": "2026-12-23",
+  // Cloudflare turns request logs on for new Workers; people's home and work places pass through here
+  "observability": { "enabled": false },
+  // Per caller IP: 20 requests a minute (one trip needs 3: two place searches and a route)
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } }]
+}

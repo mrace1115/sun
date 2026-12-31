@@ -24,10 +24,11 @@ export function sideOf(sunAz, sunAlt, heading) {
   const { side, across } = sideTo(sunAz, heading);
   return { side, intensity: Math.cos(sunAlt * RAD) * across };
 }
-// Side of a compass direction relative to travel; across = |sin| of the angle off the track axis (0 ahead, 1 abeam)
+// Side of a compass direction relative to travel; off = degrees off straight ahead (180 = behind);
+// across = |sin| of that angle (0 ahead, 1 abeam)
 export function sideTo(az, heading) {
   const rel = (((az - heading) % 360) + 360) % 360;
-  return { side: rel < 180 ? 'R' : 'L', across: Math.abs(Math.sin(rel * RAD)) };
+  return { side: rel < 180 ? 'R' : 'L', off: Math.min(rel, 360 - rel), across: Math.abs(Math.sin(rel * RAD)) };
 }
 
 // ---------- Geometry ----------
@@ -36,6 +37,13 @@ export function distKm(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * RAD) * Math.cos(b[0] * RAD) * Math.sin(dLon / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 }
+// Distance from point p to segment a-b; all three as [x, y] on a flat local map (see flat())
+const segOff = (p, a, b) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+  const f = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - f * dx, p[1] - a[1] - f * dy);
+};
+const flat = (lat0, kx = 111.32 * Math.cos(lat0 * RAD)) => ([la, lo]) => [lo * kx, la * 110.57]; // km, good near lat0
 export function bearing(a, b) {
   const y = Math.sin((b[1] - a[1]) * RAD) * Math.cos(b[0] * RAD);
   const x = Math.cos(a[0] * RAD) * Math.sin(b[0] * RAD) - Math.sin(a[0] * RAD) * Math.cos(b[0] * RAD) * Math.cos((b[1] - a[1]) * RAD);
@@ -156,12 +164,7 @@ export function toPolyline(graph, path) {
 // tunnel[i] belongs to segment pts[i]->pts[i+1]. Returns p (5-decimal coords, ~1 m) and
 // t (tunnel segment ranges [first, last] over p's segments).
 export function simplify(pts, tunnel, tolKm = 0.01) {
-  const kx = 111.32 * Math.cos(pts[0][0] * RAD), xy = pts.map(([la, lo]) => [lo * kx, la * 110.57]);
-  const off = (p, a, b) => {
-    const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
-    const f = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
-    return Math.hypot(p[0] - a[0] - f * dx, p[1] - a[1] - f * dy);
-  };
+  const xy = pts.map(flat(pts[0][0]));
   const keep = new Uint8Array(pts.length);
   keep[0] = keep[pts.length - 1] = 1;
   for (let i = 1; i < tunnel.length; i++) if (tunnel[i] !== tunnel[i - 1]) keep[i] = 1;
@@ -170,7 +173,7 @@ export function simplify(pts, tunnel, tolKm = 0.01) {
   while (stack.length) {
     const [a, b] = stack.pop();
     let max = tolKm, idx = -1;
-    for (let i = a + 1; i < b; i++) { const d = off(xy[i], xy[a], xy[b]); if (d > max) { max = d; idx = i; } }
+    for (let i = a + 1; i < b; i++) { const d = segOff(xy[i], xy[a], xy[b]); if (d > max) { max = d; idx = i; } }
     if (idx >= 0) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
   }
   const idx = [];
@@ -274,15 +277,99 @@ export function recommend(r) {
   return { sunny, shady: sunny === 'L' ? 'R' : 'L', share, close: Math.abs(share.L - share.R) < 0.2 };
 }
 
+// ---------- Car mode: Kakao directions ----------
+// data/tunnels.json -> tunnel pieces [a, b, heading] by ~1 km cell. A piece is listed in the cell of a point at
+// least every 0.5 km, so looking in a point's own and the 8 neighbouring cells finds every piece near it.
+export function tunnelGrid({ tunnels }) {
+  const grid = new Map();
+  for (const t of tunnels) for (let i = 2, la = t[0], lo = t[1]; i < t.length; i += 2) {
+    const a = [la / 1e5, lo / 1e5], b = [(la += t[i]) / 1e5, (lo += t[i + 1]) / 1e5], piece = [a, b, bearing(a, b)];
+    const n = Math.ceil(distKm(a, b) / 0.5) || 1;
+    for (let j = 0, last; j <= n; j++) {
+      const c = `${Math.floor((a[0] + (b[0] - a[0]) * j / n) * 100)},${Math.floor((a[1] + (b[1] - a[1]) * j / n) * 100)}`;
+      if (c !== last) { if (!grid.has(c)) grid.set(c, []); grid.get(c).push(piece); last = c; }
+    }
+  }
+  return grid;
+}
+
+// Does p, driving along heading, lie within km of one of the tunnels and within 25 degrees of its axis?
+export function inTunnel(grid, p, heading, km) {
+  const xy = flat(p[0]), at0 = xy(p), i = Math.floor(p[0] * 100), j = Math.floor(p[1] * 100);
+  for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const [a, b, axis] of grid.get(`${i + di},${j + dj}`) || [])
+    if (sideTo(axis, heading).across < 0.42 && segOff(at0, xy(a), xy(b)) < km) return true;
+  return false;
+}
+
+// Kakao route -> legs for simulate(), one per road: each road has its own duration, so traffic stays where it is.
+// Pieces are at most 50 m long, so a tunnel starts and ends where it should. grid: from tunnelGrid().
+// A tunnel begins within 15 m of its mapped line and lasts until 40 m away: long ones are mapped up to ~30 m off.
+// The surface road beside an underpass is as close to that line, but a trip only gets there by starting (guide 100) or
+// turning (1-3) onto it, or at Kakao's "beside the underpass" (17): a match beginning so soon after is no tunnel.
+const BESIDE = { 1: 0.03, 2: 0.03, 3: 0.03, 100: 0.03, 17: 0.4 }; // guide type -> km after it
+export function roadLegs(route, depMin, grid) {
+  const legs = [], sum = route.sections.flatMap(s => s.roads).reduce((s, r) => s + r.duration, 0);
+  const minPerSec = route.summary.duration / sum / 60; // Kakao's total is up to 5% more than its roads add up to
+  let km = 0, besideTo = 0, near = false, beside = false;
+  for (const { roads, guides } of route.sections) for (const [r, road] of roads.entries()) {
+    // a guide sits at the start of its road
+    for (const g of guides) if (g.road_index === r && g.type in BESIDE) besideTo = Math.max(besideTo, km + BESIDE[g.type]);
+    const v = road.vertexes, pts = [[v[1], v[0]]], tunnel = [], cum = [0]; // Kakao: flat [lon, lat, lon, lat, ...]
+    const underground = /(터널|지하도로|지하차도)$/.test(road.name);
+    for (let i = 2; i < v.length; i += 2) {
+      const a = [v[i - 1], v[i - 2]], b = [v[i + 1], v[i]], len = distKm(a, b), n = Math.ceil(len / 0.05), heading = bearing(a, b);
+      for (let j = 1; j <= n; j++) {
+        const on = f => [a[0] + (b[0] - a[0]) * f / n, a[1] + (b[1] - a[1]) * f / n];
+        const was = near; near = inTunnel(grid, on(j - 0.5), heading, was ? 0.04 : 0.015);
+        if (near && !was) beside = km + cum.at(-1) < besideTo;
+        pts.push(on(j)); cum.push(cum.at(-1) + len / n); tunnel.push(underground || (near && !beside));
+      }
+    }
+    km += cum.at(-1);
+    const arrMin = depMin + road.duration * minPerSec;
+    if (tunnel.length) legs.push({ poly: { pts, cum, tunnel, km: cum.at(-1) }, depMin, arrMin });
+    depMin = arrMin;
+  }
+  return legs;
+}
+export const shiftLegs = (legs, min) => legs.map(l => ({ ...l, depMin: l.depMin + min, arrMin: l.arrMin + min }));
+
+const kstMidnight = ymd => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6)) - 9 * 3600e3;
+
+// ---------- Weather: how much of the time the sun gets through the clouds ----------
+// Forecast points are half a degree (~50 km) apart: one 30 km off did as well as one at the place itself.
+export const skyCell = ([la, lo]) => `${Math.round(la * 2) / 2},${Math.round(lo * 2) / 2}`;
+// Direct beam of a clear sky in W/m2 (Meinel & Meinel 1976; air mass: Kasten & Young 1989). They pass 0.7 of the beam
+// when the sun is overhead; 0.6 suits the hazier Korean air: with 0.7 a low sun on a clear day read as a third cloudy.
+export const clearBeam = alt => alt <= 0 ? 0
+  : 1353 * 0.6 ** ((1 / (Math.sin(alt * RAD) + 0.50572 * (alt + 6.07995) ** -1.6364)) ** 0.678);
+// beams: skyCell -> 24 forecast beam strengths for runYmd in KST, each the mean of the hour that ends then (Open-Meteo).
+// Returns clear(t, pos) for simulate(): the share of the time the sun is out, 1 where there is no forecast.
+// Up to 20% of the clear-sky beam counts as no sun, all of it as full sun, a straight line in between. Three hours are
+// taken together, because the hour of sunrise alone reads as cloudy on clear days too. Fitted on odd days and checked
+// on even days against observed sunshine in 8 cities, Apr-Dec 2026: off by 1.4 h a day one day ahead and 3.2 h seven days
+// ahead. Assuming a clear sky was off by 6.3 h, the month's usual sunshine by 3.4 h: further ahead it adds nothing.
+export function sunThrough(beams, runYmd) {
+  const day0 = kstMidnight(runYmd), share = {};
+  for (const [cell, beam] of Object.entries(beams)) {
+    const [la, lo] = cell.split(',').map(Number);
+    const clear = beam.map((_, h) => [5, 15, 25, 35, 45, 55].reduce((s, m) => s + clearBeam(sunPosition(day0 + (h * 60 + m) * 60000, la, lo).alt) / 6, 0));
+    const three = (a, h) => (a[h - 1] ?? 0) + (a[h] ?? 0) + (a[h + 1] ?? 0);
+    share[cell] = beam.map((_, h) => Math.min(1, Math.max(0, (three(beam, h + 1) / three(clear, h) - 0.2) / 0.8)));
+  }
+  return (t, pos) => share[skyCell(pos)]?.[Math.floor(t / 60)] ?? 1;
+}
+
 // ---------- Trip simulation ----------
 // legs: [{ poly, depMin, arrMin }] in order; minutes are KST minutes from 00:00 of runYmd.
 // Integrates segment by segment at constant speed within a leg, in pieces of at most 1 minute:
 // fixed-interval sampling skipped tunnels shorter than one step (1.6 km per 30 s at 190 km/h).
 // Dwell at intermediate stations counts too (heading = next leg's start).
-export function simulate(legs, runYmd) {
-  const day0 = Date.UTC(+runYmd.slice(0, 4), +runYmd.slice(4, 6) - 1, +runYmd.slice(6)) - 9 * 3600e3; // KST midnight
-  const r = { L: 0, R: 0, Lint: 0, Rint: 0, tunnel: 0, dark: 0, total: 0, timeline: [],
-    seaL: 0, seaR: 0, lakeL: 0, lakeR: 0, glowL: 0, glowR: 0, glowFrom: null, glowTo: null };
+// clear (optional, from sunThrough()): sun minutes shrink to the share that gets through the clouds, the rest is r.cloud.
+export function simulate(legs, runYmd, clear) {
+  const day0 = kstMidnight(runYmd);
+  const r = { L: 0, R: 0, Lint: 0, Rint: 0, cloud: 0, tunnel: 0, dark: 0, total: 0, timeline: [],
+    seaL: 0, seaR: 0, lakeL: 0, lakeR: 0, glowL: 0, glowR: 0, glowFrom: null, glowTo: null, sideL: 0, sideR: 0, glare: 0 };
   const add = (t, min, pos, heading, tunnel, view = 0) => {
     r.total += min;
     if (tunnel) { r.tunnel += min; return; }
@@ -295,7 +382,13 @@ export function simulate(legs, runYmd) {
     }
     const { side, intensity } = sideOf(sun.az, sun.alt, heading);
     if (!side) { r.dark += min; return; }
+    if (clear) { const out = min * clear(t, pos); r.cloud += min - out; min = out; }
     r[side] += min; r[side + 'int'] += intensity * min;
+    // Car mode: sun nearly straight ahead or behind does not come in at the side windows, and low sun ahead is glare.
+    // 25 degrees each way is the rule in Li et al. (arXiv:1808.04436), after Jurado-Piña & Pardillo-Mayora 2009.
+    const { off } = sideTo(sun.az, heading);
+    if (off >= 25 && off <= 155) r['side' + side] += min;
+    if (off < 25 && sun.alt < 25) r.glare += min;
   };
   for (let i = 0; i < legs.length; i++) {
     const { poly, depMin, arrMin } = legs[i], before = { ...r }, minPerKm = (arrMin - depMin) / poly.km;
